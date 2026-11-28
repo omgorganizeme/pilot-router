@@ -1,5 +1,11 @@
 # Pilot Router versions
 
+## 1.5.0 (2026-11-28)
+- New route `POST /conversa` {modelo, corpo}: the Pilot's text and voice conversation (My Day) uses the Gemini key held by
+  THIS service, yours. It accepts `ROUTER_TOKEN` or the Pilot's signature (`X-Pilot-Sig`, made with the hash of
+  `PILOT_USO_TOKEN`; valid for 5 minutes; the password itself never travels). Without `GEMINI_API_KEY` it answers 409 and
+  the Pilot shows "connect your Gemini key in Settings". Calls count in the month's spending and respect your monthly limit.
+
 ## 1.4.1 (2026-11-28)
 - List prices used for the cost ESTIMATE checked on the official pages on 2026-11-28: Gemini 3.1 Flash-Lite US$ 0.25 (input)
   and US$ 1.50 (output) per 1M tokens; JEV US$ 42 per 1B input tokens. Only the estimated cost and the monthly limit change.

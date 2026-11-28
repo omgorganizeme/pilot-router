@@ -24,7 +24,7 @@ this service through the Railway API (with a token you provide, used once); the 
 4 characters and the result of the last test.
 
 ## Routes
-- `GET /version` (open): `{"servico":"pilot-router","versao":"1.4.1"}`. The Pilot compares it with the newest version and
+- `GET /version` (open): `{"servico":"pilot-router","versao":"1.5.0"}`. The Pilot compares it with the newest version and
   tells you when there is an update.
 - `GET /health` (open): `{"servico":"pilot-router","versao":"...","gemini":true|false,"jev":true|false,...}`.
   It only says whether a key is set, never its value.
@@ -36,6 +36,9 @@ this service through the Railway API (with a token you provide, used once); the 
 - `GET /claude/pendentes` and `POST /claude/feito {"id":N,"answer":"..."}` (same password): your Claude queue. Your own
   Claude scheduled task fetches the pending items, solves each one on your plan and sends the answer back.
   `GET /claude/respostas` lists the answers already delivered.
+- `POST /conversa` (JSON body: the Gemini model name plus the generateContent body): one Gemini call (text, speech to text
+  or text to speech) with the key this service holds; it is how the Pilot's conversation on My Day talks, at your cost and
+  never anyone else's. Accepts the same password or the Pilot's signature header `X-Pilot-Sig` (needs `PILOT_USO_TOKEN`).
 - `GET /uso` (same password): the month's numbers per provider (calls, tokens, estimated cost) and your monthly limits.
   Numbers only, never content. When a provider reaches the monthly limit you set in the Pilot, the router stops sending
   tasks to it: the task goes to the Claude queue (or is refused with 429 when you forced that provider).

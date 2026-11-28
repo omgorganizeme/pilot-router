@@ -6,6 +6,7 @@ solve. Python standard library only. No key ever appears in a response or in a l
 
 Variables, routes and the meaning of the JSON field names (they are the wire format the Pilot expects): see README.md.
 """
+import hashlib
 import hmac
 import json
 import os
@@ -16,13 +17,15 @@ import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSAO = "1.4.1"
+VERSAO = "1.5.0"
 GEMINI_MODELO = os.environ.get("GEMINI_MODELO") or "gemini-3.1-flash-lite"
 JEV_URL = "https://api.typesafe.ai/v1/systemone"
 JEV_MODELO = "jev-1.14.0"
 MAX_TAREFA = 20000
 MAX_FILA = 500
 MAX_RESPOSTA = 20000
+MAX_CONVERSA = 6 * 1024 * 1024  # corpo da conversa: cabe ~2 min de fala em WAV 16 kHz
+_MODELO_OK = re.compile(r"^gemini-[a-z0-9.\-]{3,60}$")
 # preço de tabela por 1 milhão de tokens (USD) e por chamada; ESTIMATIVA (o Pilot usa a mesma tabela; um teste confere).
 # conferido em 28/11/2026 em ai.google.dev/gemini-api/docs/pricing (Gemini 3.1 Flash-Lite, pago) e typesafe.ai (US$ 42 por bilhão de tokens de entrada).
 PRECOS = {"gemini": {"in_milhao": 0.25, "out_milhao": 1.50, "chamada": 0.0}, "jev": {"in_milhao": 0.042, "out_milhao": 0.0, "chamada": 0.0}}
@@ -180,6 +183,42 @@ def gemini(tarefa, abrir=urllib.request.urlopen):
         return None, "Gemini não respondeu (%s)" % (getattr(e, "code", None) or type(e).__name__)
 
 
+def conversa(modelo, corpo, abrir=urllib.request.urlopen):
+    """uma chamada generateContent (texto, áudio->texto ou texto->voz) com a chave Gemini deste serviço. -> (http, json).
+    Devolve a resposta do Gemini como veio (texto/áudio e contagem de tokens); a chave nunca sai daqui."""
+    k = os.environ.get("GEMINI_API_KEY")
+    if not k:
+        return 409, {"erro": "sem GEMINI_API_KEY neste serviço", "sem_chave": True}
+    if not _MODELO_OK.match(str(modelo or "")) or not isinstance(corpo, dict) or not corpo.get("contents"):
+        return 400, {"erro": "mande 'modelo' (gemini-...) e 'corpo' (generateContent)"}
+    if no_limite("gemini"):
+        return 429, {"erro": "limite mensal do Gemini atingido (definido no painel de gasto do Pilot)", "limite": True}
+    req = urllib.request.Request(
+        f"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent", method="POST",
+        data=json.dumps(corpo).encode("utf-8"), headers={"Content-Type": "application/json", "x-goog-api-key": k})
+    try:
+        with abrir(req, timeout=90) as r:
+            d = json.load(r)
+    except Exception as e:
+        cod = getattr(e, "code", None)
+        return 502, {"erro": "Gemini HTTP %s" % cod if cod else "Gemini sem conexão", "gemini_http": cod,
+                     "sem_chave": cod in (401, 403) or None}
+    u = d.get("usageMetadata") or {}
+    contar("gemini", u.get("promptTokenCount") or 0, u.get("candidatesTokenCount") or 0)
+    log(rota="conversa", modelo=modelo, ok=True)
+    return 200, d
+
+
+def assinatura_ok(cabecalho, bruto, agora=None):
+    """confere X-Pilot-Sig 't=<unix>,v1=<hmac>' (HMAC-SHA256 de '<t>.' + corpo, com o hash da PILOT_USO_TOKEN; vale 5 min)."""
+    tok = os.environ.get("PILOT_USO_TOKEN") or ""
+    m = re.match(r"^t=(\d{9,11}),v1=([0-9a-f]{64})$", str(cabecalho or ""))
+    if not tok or not m or abs((agora or time.time()) - int(m.group(1))) > 300:
+        return False
+    segredo = hashlib.sha256(tok.encode()).hexdigest().encode()
+    return hmac.compare_digest(hmac.new(segredo, m.group(1).encode() + b"." + bruto, hashlib.sha256).hexdigest(), m.group(2))
+
+
 def enfileirar(tarefa, ref, motivo):
     with _trava:
         _seq[0] += 1
@@ -280,6 +319,19 @@ class H(BaseHTTPRequestHandler):
         if p == "/keys/test":
             cod, obj = testar_chave(str(self._body().get("provider") or ""))
             log(rota="keys/test", ok=obj.get("ok"))
+            return self._json(cod, obj)
+        if p == "/conversa":
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 < n <= MAX_CONVERSA:
+                return self._json(413, {"erro": "corpo vazio ou grande demais"})
+            bruto = self.rfile.read(n)
+            if not (self._auth() or assinatura_ok(self.headers.get("X-Pilot-Sig"), bruto)):
+                return self._json(401, {"erro": "sem ROUTER_TOKEN nem assinatura do Pilot (PILOT_USO_TOKEN)"})
+            try:
+                b = json.loads(bruto.decode("utf-8"))
+            except ValueError:
+                b = {}
+            cod, obj = conversa(b.get("modelo"), b.get("corpo")) if isinstance(b, dict) else (400, {"erro": "corpo"})
             return self._json(cod, obj)
         if not self._auth():
             return self._json(401, {"erro": "ROUTER_TOKEN ausente ou errado"})
