@@ -17,15 +17,28 @@ only, nothing to install.
 | `TYPESAFE_API_KEY` | your JEV key (optional) |
 | `ROUTER_TOKEN` | password for calls to the router (you make it up; use a long text) |
 | `GEMINI_MODELO` | Gemini model name (optional; default `gemini-3.1-flash-lite`) |
+| `PILOT_USO_URL`, `PILOT_USO_TOKEN` | optional: send the month's call and token COUNTS to your Pilot spending panel (the Pilot gives you both values) |
 
-The Pilot never receives these values.
+The Pilot never stores these values. If you paste a key on the Pilot "Your keys" screen, it goes straight to the variable of
+this service through the Railway API (with a token you provide, used once); the Pilot keeps only the provider name, the last
+4 characters and the result of the last test.
 
 ## Routes
-- `GET /health` (open): `{"servico":"pilot-router","versao":"1.0.0","gemini":true|false,"jev":true|false,...}`.
+- `GET /version` (open): `{"servico":"pilot-router","versao":"1.4.1"}`. The Pilot compares it with the newest version and
+  tells you when there is an update.
+- `GET /health` (open): `{"servico":"pilot-router","versao":"...","gemini":true|false,"jev":true|false,...}`.
   It only says whether a key is set, never its value.
+- `POST /keys/test` (open) with `{"provider": "gemini"}` or `{"provider": "jev"}`: the router tests the key it holds and
+  answers only `{"ok": true|false, "detalhe": "..."}`. Never the key; at most one test every 5 seconds. This is the
+  "Test connection" button of the Pilot.
 - `POST /route` with `Authorization: Bearer <ROUTER_TOKEN>` and `{"task": "...", "ref": "optional"}` returns
   `{"destino":"gemini","resposta":"..."}` or `{"destino":"claude","fila_id":N}`.
-- `GET /claude/pendentes` and `POST /claude/feito {"id":N}` (same password): your Claude queue.
+- `GET /claude/pendentes` and `POST /claude/feito {"id":N,"answer":"..."}` (same password): your Claude queue. Your own
+  Claude scheduled task fetches the pending items, solves each one on your plan and sends the answer back.
+  `GET /claude/respostas` lists the answers already delivered.
+- `GET /uso` (same password): the month's numbers per provider (calls, tokens, estimated cost) and your monthly limits.
+  Numbers only, never content. When a provider reaches the monthly limit you set in the Pilot, the router stops sending
+  tasks to it: the task goes to the Claude queue (or is refused with 429 when you forced that provider).
 
 Field names are in Portuguese because that is the wire format the Pilot reads:
 
@@ -36,7 +49,8 @@ Field names are in Portuguese because that is the wire format the Pilot reads:
 | `destino` | destination: `gemini` or `claude` |
 | `resposta` | answer |
 | `por`, `motivo` | who decided (`jev`, `rule`, `request`, `fallback`) and why |
-| `fila_id`, `pendentes`, `feito` | queue id, pending items, done |
+| `fila_id`, `pendentes`, `feito`, `respostas` | queue id, pending items, done, answers |
+| `uso`, `limites`, `custo_est`, `detalhe` | usage, limits, estimated cost, detail |
 | `forcar` | force a destination (`gemini` or `claude`) |
 | `erro` | error |
 
@@ -55,6 +69,10 @@ curl http://localhost:8791/health
 curl -X POST http://localhost:8791/route -H "Authorization: Bearer test" -H "Content-Type: application/json" \
   -d '{"task": "Translate to English: bom dia"}'
 ```
+
+## Updating
+Railway → your router service → Settings → Source: if an update is offered, click Update. If not, Deployments → Redeploy
+(the build takes the newest code of this repository). Versions: see [CHANGELOG.md](CHANGELOG.md).
 
 ## Cost
 Railway and Gemini are billed to your own accounts. The router itself is idle almost all the time.
